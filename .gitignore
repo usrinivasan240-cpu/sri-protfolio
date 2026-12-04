@@ -1,0 +1,15 @@
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+.DS_Store
+.env*.local
+.vercel
+
+*.log
+dev-server.log
+server.log
+smtp*.log
+WhatsApp Image*.jpeg
+scripts/.smtp-messages.jsonl
