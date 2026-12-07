@@ -36,7 +36,8 @@ async function submit(action, label, overrides = {}) {
   });
   const text = await res.text();
   let verdict = "unknown";
-  if (/message has been sent/.test(text)) verdict = "success";
+  if (/"status"\s*:\s*"validated"/.test(text)) verdict = "validated (ready for browser delivery)";
+  else if (/message has been sent/.test(text)) verdict = "success";
   else if (/not configured/.test(text)) verdict = "warning (delivery unconfigured)";
   else if (/Please correct the highlighted fields/.test(text)) verdict = "validation error";
   else if (/too quickly/.test(text)) verdict = "timing trap";

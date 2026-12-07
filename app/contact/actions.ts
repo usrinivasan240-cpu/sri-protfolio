@@ -3,12 +3,24 @@
 import { headers } from "next/headers";
 import nodemailer from "nodemailer";
 
-export type ContactStatus = "idle" | "success" | "error" | "warning";
+export type ContactStatus = "idle" | "success" | "error" | "warning" | "validated";
+
+export interface ContactDelivery {
+  access_key: string;
+  subject: string;
+  from_name: string;
+  name: string;
+  email: string;
+  message: string;
+  source: string;
+  submitted_at: string;
+}
 
 export interface ContactState {
   status: ContactStatus;
   message: string;
   errors?: Partial<Record<"name" | "email" | "subject" | "message", string>>;
+  delivery?: ContactDelivery;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -49,34 +61,6 @@ async function requestIp(): Promise<string> {
 }
 
 async function deliver(payload: Record<string, string>): Promise<{ ok: boolean; reason?: string }> {
-  const accessKey =
-    process.env.WEB3FORMS_ACCESS_KEY ?? process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY;
-
-  if (accessKey) {
-    try {
-      const res = await fetch("https://api.web3forms.com/submit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          access_key: accessKey,
-          subject: `[Portfolio] ${payload.subject}`,
-          from_name: payload.name,
-          name: payload.name,
-          email: payload.email,
-          message: payload.message,
-          source: payload.source,
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      });
-      const data = (await res.json().catch(() => null)) as { success?: boolean } | null;
-      if (res.ok && data?.success !== false) return { ok: true };
-      return { ok: false, reason: `web3forms_${res.status}` };
-    } catch {
-      return { ok: false, reason: "network" };
-    }
-  }
-
   const host = process.env.SMTP_HOST;
 
   if (host) {
@@ -187,13 +171,37 @@ export async function submitContact(
     };
   }
 
+  const accessKey =
+    process.env.WEB3FORMS_ACCESS_KEY ?? process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY;
+  const submittedAt = new Date().toISOString();
+  const subjectText = subject || "(no subject)";
+
+  // Web3Forms: validate here, deliver from the browser (their API is
+  // front-end oriented and challenges server-side callers with Cloudflare).
+  if (accessKey) {
+    return {
+      status: "validated",
+      message: "",
+      delivery: {
+        access_key: accessKey,
+        subject: `[Portfolio] ${subjectText}`,
+        from_name: name,
+        name,
+        email,
+        message,
+        source: "portfolio-contact-form",
+        submitted_at: submittedAt,
+      },
+    };
+  }
+
   const result = await deliver({
     name,
     email,
-    subject: subject || "(no subject)",
+    subject: subjectText,
     message,
     source: "portfolio-contact-form",
-    submitted_at: new Date().toISOString(),
+    submitted_at: submittedAt,
   });
 
   if (result.ok) {

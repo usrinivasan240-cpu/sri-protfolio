@@ -1,11 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useActionState } from "react";
+import { useEffect, useRef, useActionState, useState } from "react";
 import { AlertCircle, CheckCircle2, Send, TriangleAlert } from "@/lib/icons";
 import { submitContact, type ContactState } from "@/app/contact/actions";
 import { cn } from "@/lib/cn";
 
 const initialState: ContactState = { status: "idle", message: "" };
+
+const DELIVERY_SUCCESS: ContactState = {
+  status: "success",
+  message: "Thanks — your message has been sent. I will get back to you shortly.",
+};
+
+const DELIVERY_FAILED: ContactState = {
+  status: "error",
+  message: "Your message could not be delivered right now. Please try again, or reach out via GitHub or LinkedIn.",
+};
 
 const subjects = [
   "Software engineering opportunity",
@@ -51,6 +61,8 @@ function Field({
 
 export function ContactForm() {
   const [state, formAction, pending] = useActionState(submitContact, initialState);
+  const [deliveryState, setDeliveryState] = useState<ContactState | null>(null);
+  const deliveringRef = useRef<string | null>(null);
   const loadedRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -63,9 +75,48 @@ export function ContactForm() {
     node.defaultValue = stamp;
   }, []);
 
+  // After server validation, deliver to Web3Forms from the browser
+  // (their API is front-end oriented and challenges server-side callers).
+  useEffect(() => {
+    if (state.status !== "validated" || !state.delivery) return;
+    const sig = `${state.delivery.submitted_at}:${state.delivery.email}`;
+    if (deliveringRef.current === sig) return;
+    deliveringRef.current = sig;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await fetch("https://api.web3forms.com/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(state.delivery),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const data = (await res.json().catch(() => null)) as { success?: boolean } | null;
+        if (cancelled) return;
+        if (res.ok && data?.success !== false) {
+          formRef.current?.reset();
+          setDeliveryState(DELIVERY_SUCCESS);
+        } else {
+          setDeliveryState(DELIVERY_FAILED);
+        }
+      } catch {
+        if (!cancelled) setDeliveryState(DELIVERY_FAILED);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [state]);
+
   useEffect(() => {
     if (state.status === "success") formRef.current?.reset();
   }, [state.status]);
+
+  const display =
+    state.status === "validated" ? (deliveryState ?? initialState) : (deliveryState ?? state);
+  const busy = pending || state.status === "validated";
 
   const inputClass = (hasError?: string) =>
     cn(
@@ -74,7 +125,13 @@ export function ContactForm() {
     );
 
   return (
-    <form ref={formRef} action={formAction} noValidate className="space-y-5">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={() => setDeliveryState(null)}
+      noValidate
+      className="space-y-5"
+    >
       <input type="hidden" name="loaded_at" ref={loadedRef} defaultValue="" />
 
       {/* Honeypot — hidden from humans and assistive tech */}
@@ -90,29 +147,29 @@ export function ContactForm() {
         />
       </div>
 
-      {state.status !== "idle" && state.message ? (
+      {display.status !== "idle" && display.message ? (
         <div
-          role={state.status === "error" ? "alert" : "status"}
+          role={display.status === "error" ? "alert" : "status"}
           className={cn(
             "flex items-start gap-3 rounded-lg border px-4 py-3.5 text-sm leading-relaxed",
-            state.status === "success" && "border-success/40 bg-success/10 text-success",
-            state.status === "warning" && "border-warning/40 bg-warning/10 text-warning",
-            state.status === "error" && "border-danger/40 bg-danger/10 text-danger",
+            display.status === "success" && "border-success/40 bg-success/10 text-success",
+            display.status === "warning" && "border-warning/40 bg-warning/10 text-warning",
+            display.status === "error" && "border-danger/40 bg-danger/10 text-danger",
           )}
         >
-          {state.status === "success" ? (
+          {display.status === "success" ? (
             <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
-          ) : state.status === "warning" ? (
+          ) : display.status === "warning" ? (
             <TriangleAlert size={16} className="mt-0.5 shrink-0" />
           ) : (
             <AlertCircle size={16} className="mt-0.5 shrink-0" />
           )}
-          <span>{state.message}</span>
+          <span>{display.message}</span>
         </div>
       ) : null}
 
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field id="name" label="Your name" error={state.errors?.name}>
+        <Field id="name" label="Your name" error={display.errors?.name}>
           <input
             id="name"
             name="name"
@@ -121,13 +178,13 @@ export function ContactForm() {
             maxLength={100}
             autoComplete="name"
             placeholder="Jane Doe"
-            aria-invalid={Boolean(state.errors?.name)}
-            aria-describedby={state.errors?.name ? "name-error" : undefined}
-            className={inputClass(state.errors?.name)}
+            aria-invalid={Boolean(display.errors?.name)}
+            aria-describedby={display.errors?.name ? "name-error" : undefined}
+            className={inputClass(display.errors?.name)}
           />
         </Field>
 
-        <Field id="email" label="Email address" error={state.errors?.email}>
+        <Field id="email" label="Email address" error={display.errors?.email}>
           <input
             id="email"
             name="email"
@@ -136,18 +193,18 @@ export function ContactForm() {
             maxLength={254}
             autoComplete="email"
             placeholder="jane@company.com"
-            aria-invalid={Boolean(state.errors?.email)}
-            aria-describedby={state.errors?.email ? "email-error" : undefined}
-            className={inputClass(state.errors?.email)}
+            aria-invalid={Boolean(display.errors?.email)}
+            aria-describedby={display.errors?.email ? "email-error" : undefined}
+            className={inputClass(display.errors?.email)}
           />
         </Field>
       </div>
 
-      <Field id="subject" label="Subject" error={state.errors?.subject} hint="Optional">
+      <Field id="subject" label="Subject" error={display.errors?.subject} hint="Optional">
         <select
           id="subject"
           name="subject"
-          className={cn(inputClass(state.errors?.subject), "appearance-none pr-10")}
+          className={cn(inputClass(display.errors?.subject), "appearance-none pr-10")}
           defaultValue=""
         >
           <option value="" disabled>
@@ -164,7 +221,7 @@ export function ContactForm() {
       <Field
         id="message"
         label="Message"
-        error={state.errors?.message}
+        error={display.errors?.message}
         hint="10–2000 characters"
       >
         <textarea
@@ -174,10 +231,10 @@ export function ContactForm() {
           rows={6}
           maxLength={2000}
           placeholder="Tell me about the role, project or collaboration you have in mind…"
-          aria-invalid={Boolean(state.errors?.message)}
-          aria-describedby={state.errors?.message ? "message-error" : "message-hint"}
+          aria-invalid={Boolean(display.errors?.message)}
+          aria-describedby={display.errors?.message ? "message-error" : "message-hint"}
           className={cn(
-            inputClass(state.errors?.message),
+            inputClass(display.errors?.message),
             "h-auto min-h-[150px] resize-y py-3 leading-relaxed",
           )}
         />
@@ -189,10 +246,10 @@ export function ContactForm() {
         </p>
         <button
           type="submit"
-          disabled={pending}
+          disabled={busy}
           className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-6 text-sm font-medium text-white transition-all duration-300 hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {pending ? (
+          {busy ? (
             <>
               <span
                 aria-hidden
